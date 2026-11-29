@@ -45,7 +45,7 @@ Verification artifacts live in `{spec_path}/probe/`. This is the physical seat f
 
 - **Evidence only.** Raw logs, scripts, results, patches. The interpretation belongs in `research.md` / `design.md` — never duplicate a conclusion here.
 - **`probe/README.md` is the index**: file → configuration → what the result showed → which `C<n>` it supports.
-- **No hardcoded paths.** A probe never writes the spec directory's or the repository's path. A script derives its own directory from its location and references other probe files relative to it; when it needs the repository root, it asks git at run time (`git rev-parse --show-toplevel`). It then runs from anywhere, so its opening comment states only what it runs and what it requires. File names in `probe/README.md` are relative to `probe/`. If a script needs a temporary patch to production code, say so, and **restore afterwards**.
+- **No hardcoded paths.** A probe never writes the spec directory's path. A script derives its own directory from its location and references other probe files relative to it; when it needs the repository root, it asks git at run time (`git rev-parse --show-toplevel`). It then runs from anywhere, so its opening comment states only what it runs and what it requires. File names in `probe/README.md` are relative to `probe/`. If a script needs a temporary patch to production code, say so, and **restore afterwards**.
 - Keep measurements that support a claim. Discard exploratory runs that support nothing.
 
 ## 4. Assumption register
@@ -66,5 +66,5 @@ The signpost is the point: an unverified premise that is written down with a way
 - **Format.** One topic per file, `<topic-slug>.md`, without an ID, opening with a `keywords` line and the question it answers in one line. Claims take the §2 format without `Load-bearing` — that is the citer's to say. There is no expiry; the date is the retrieval date in `Verification`.
 - **Reproducers** go in `docs/reference/probe/<topic-slug>/`; §3 applies.
 - **Citing.** `docs/reference/<file> §C<n>` (or `§<heading>`), never an abbreviation — that is the form `check_refs.sh` resolves. A `research.md` claim that cites one is typed no higher than the cited claim; the section is not a reproducer, so `measured` still needs one in the claim's own `Verification` (§2).
-- **Writing.** Grep the `keywords` lines before researching and extend a file that exists. Write it in the same turn as the document that cites it. It is a live layer (`document-hygiene.md §After a Change`). No approval gate; the citing document has one.
+- **Writing.** Grep the `keywords` lines before researching and extend a file that exists. Write it in the same turn as the document that cites it. No approval gate; the citing document has one.
 - **Loading.** Never always-loaded, no index file directly in `docs/reference/`: grep the `keywords` lines and open only the cited section.

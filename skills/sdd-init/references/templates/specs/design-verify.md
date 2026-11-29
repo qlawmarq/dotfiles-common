@@ -42,7 +42,7 @@ The total stays within requirements.md §Budget. -->
 ```
 run: {{RUN_ID}}   configuration: {{CONFIG}}   trial: {{N}}
 {{RECORDED_ITEM}}: <value>
-notes: <anything unexpected, verbatim>
+notes: <anything unexpected, not a summary>
 ```
 
 <!-- Carries every item in requirements.md §Recorded Items. -->
