@@ -44,6 +44,13 @@ Notes:
   (native, Homebrew, npm, apt, dnf; one file per method under `methods/`). Sourced by
   their claude module's `steps/cli.sh` and relies on their `lib/utils.sh` and `lib/menu.sh`.
 
+### Codex CLI Configuration
+
+- **codex/config.toml**: Shared defaults for macOS, Linux, and WSL.
+- **codex/apply.sh** and **codex/backup.sh**: Settings merge and permission
+  export, sourced by each platform's Codex module. The platform module handles
+  CLI installation and supplies any platform-specific notification default.
+
 ### tmux Configuration
 
 - **.tmux.conf**: Cross-platform tmux configuration with automatic clipboard detection (pbcopy/xclip/wl-copy)

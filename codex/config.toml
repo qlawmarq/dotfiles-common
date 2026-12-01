@@ -1,0 +1,11 @@
+# Use Codex's default model. Set model in a trusted project's .codex/config.toml
+# when that project needs a different model.
+approval_policy = "on-request"
+sandbox_mode = "workspace-write"
+approvals_reviewer = "user"
+
+# Defaults for new configurations. Existing local preferences take precedence.
+file_opener = "vscode"
+
+[sandbox_workspace_write]
+network_access = true
