@@ -2,7 +2,7 @@
 # when that project needs a different model.
 approval_policy = "on-request"
 sandbox_mode = "workspace-write"
-approvals_reviewer = "user"
+approvals_reviewer = "auto_review"
 
 # Defaults for new configurations. Existing local preferences take precedence.
 file_opener = "vscode"
