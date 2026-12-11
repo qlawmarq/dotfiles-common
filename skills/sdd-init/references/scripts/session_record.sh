@@ -2,10 +2,9 @@
 # Session record for the change review (docs/settings/rules/decision-records.md §Change Control). The harness-specific
 # readers: Claude Code (~/.claude/projects/<path, non-alphanumerics as ->/*.jsonl), Gemini CLI
 # (~/.gemini/tmp/<sha256 of path>/chats/*.json) and Codex (${CODEX_HOME:-~/.codex}/*sessions/**/rollout-*.jsonl, by its
-# session_meta cwd) transcripts of the git top and the current directory. A structured question the agent put through the
-# harness's question tool is an AGENT turn and its answer a USER turn (Claude Code AskUserQuestion, whose answer is the result
-# that opens "Your questions have been answered"; Gemini CLI ask_user; Codex request_user_input is not read — its record form is
-# unverified). Generic — do not edit.
+# session_meta cwd and completed message items in paginated history) transcripts of the git top and the current directory.
+# Claude Code AskUserQuestion and Gemini CLI ask_user are recorded as AGENT turns and their answers as USER turns.
+# Codex structured question exchanges have no dedicated reader. Generic — do not edit.
 #
 #   session_record.sh dump                      # USER and AGENT turns in time order, each under `===== USER|AGENT <timestamp> <session>`;
 #                                               #   no record → stderr `no session record: <reason>`, exit 3
@@ -21,6 +20,7 @@ from datetime import datetime, timezone
 top, cwd, cmd, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
 SKIP = ("<task-notification", "<local-command", "[Request interrupted", "This session is being continued")
 CMD_ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
+CODEX_ROLLOUT = re.compile(r"rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([^_]+)(?:_[^_]+)?\.jsonl")
 
 def ts(s):
     d = datetime.fromisoformat(s.strip().replace("Z", "+00:00"))
@@ -85,34 +85,96 @@ def gemini(project):
                     out = resp.get("output") if isinstance(resp, dict) else None
                     if isinstance(out, str) and out.strip(): yield ts(when), "USER", f"Answered: {out}", c["id"] + ":a", path
 
-def codex(project):
-    for path in glob.glob(os.path.join(os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex"), "*sessions", "**", "rollout-*.jsonl"), recursive=True):
-        rows = [e for e in map(load, open(path, encoding="utf-8", errors="replace")) if isinstance(e.get("payload"), dict)]
-        meta = next((e["payload"] for e in rows if e.get("type") == "session_meta"), {})
-        if os.path.abspath(str(meta.get("cwd"))) != project or "subagent" in (meta.get("source") or ""): continue
-        for e in rows:  # default (legacy) history: what was typed and said is in event_msg user_message / agent_message
-            p = e["payload"]
-            if e.get("type") == "event_msg" and p.get("type") in ("user_message", "agent_message") and e.get("timestamp") and text(p.get("message")).strip():
-                yield ts(e["timestamp"]), "USER" if p["type"] == "user_message" else "AGENT", text(p["message"]), None, path
+def no_record(reason):
+    print(f"no session record: {reason}", file=sys.stderr)
+    sys.exit(3)
+
+def codex_turn(e, thread, path):
+    p = e["payload"]
+    if e.get("type") != "event_msg" or p.get("type") != "item_completed":
+        return
+    item = p.get("item")
+    if not isinstance(item, dict):
+        return
+    kind, content = item.get("type"), item.get("content")
+    if kind not in ("UserMessage", "AgentMessage") or not isinstance(content, list):
+        return
+    display = item.get("display")
+    if isinstance(display, dict) and display.get("mode") in ("hide", "block"):
+        return
+    who, block_type = ("USER", "text") if kind == "UserMessage" else ("AGENT", "Text")
+    body = "".join(
+        block["text"] for block in content
+        if isinstance(block, dict) and block.get("type") == block_type and isinstance(block.get("text"), str)
+    )
+    if not body.strip() or not isinstance(e.get("timestamp"), str):
+        return
+    try:
+        timestamp = ts(e["timestamp"])
+    except ValueError:
+        return
+    item_id = item.get("id")
+    key = ("codex", thread or path, item_id) if isinstance(item_id, str) and item_id else None
+    return timestamp, who, body, key, path
+
+def codex(projects):
+    # The session ID stays at the root when a shell command runs in a child thread.
+    running = os.environ.get("CODEX_SESSION_ID") or os.environ.get("CODEX_THREAD_ID")
+    found_file = found_parent = found_turn = False
+    home = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+    for path in glob.iglob(os.path.join(home, "*sessions", "**", "rollout-*.jsonl"), recursive=True):
+        name = CODEX_ROLLOUT.fullmatch(os.path.basename(path))
+        file_thread = name[1] if name else None
+        if running and file_thread == running: found_file = True
+        try:
+            with open(path, encoding="utf-8", errors="replace") as record:
+                rows = (e for e in map(load, record) if isinstance(e.get("payload"), dict))
+                meta = next((e["payload"] for e in rows if e.get("type") == "session_meta"), {})
+                thread = meta["id"] if isinstance(meta.get("id"), str) else file_thread
+                current = bool(running) and thread == running
+                if current: found_file = True
+                source, start_dir = meta.get("source"), meta.get("cwd")
+                if not isinstance(start_dir, str) or os.path.abspath(start_dir) not in projects:
+                    continue
+                if isinstance(source, dict) and {"subagent", "internal"}.intersection(source):
+                    continue
+                if source in ("subagent", "internal") or meta.get("thread_source") in (
+                    "subagent", "guardian_review", "memory_consolidation"
+                ):
+                    continue
+                if current: found_parent = True
+                # Raw response messages can repeat a turn and include model-only context.
+                for e in rows:
+                    turn = codex_turn(e, thread, path)
+                    if turn is not None:
+                        if current: found_turn = True
+                        yield turn
+        except OSError:
+            continue
+    if running and not found_turn:
+        if not found_file: no_record("Codex session file not found")
+        if not found_parent: no_record("no readable parent Codex session file for this project")
+        no_record("Codex session file has no extractable turns")
 
 PROJECTS = list(dict.fromkeys(os.path.abspath(p) for p in (top, cwd)))
 
 def turns():
     out = {}
-    for project in PROJECTS:
-        for reader in (claude, gemini, codex):
-            for t, who, body, key, path in reader(project):
-                k = key or (t, who, body)
-                out[k] = t, who, body, os.path.splitext(os.path.basename(path))[0]
+    streams = [reader(project) for project in PROJECTS for reader in (claude, gemini)]
+    for stream in [*streams, codex(PROJECTS)]:
+        for t, who, body, key, path in stream:
+            k = key or (t, who, body)
+            out[k] = t, who, body, os.path.splitext(os.path.basename(path))[0]
     return sorted(out.values(), key=lambda x: x[0])
 
 def norm(s): return re.sub(r"[\s*`]+", "", s)
 
 if cmd == "dump":
     rows = turns()
-    for var in ("CLAUDE_CODE_SESSION_ID", "CODEX_SESSION_ID"):  # the running session's id is in its transcript's name
-        if os.environ.get(var) and not any(os.environ[var] in r[3] for r in rows): print(f"no session record: no turn of the running session ({var}) — started elsewhere, or the transcripts moved or changed format", file=sys.stderr); sys.exit(3)
-    if not rows: print(f"no session record: no Claude Code, Gemini CLI or Codex transcript for {' or '.join(PROJECTS)}", file=sys.stderr); sys.exit(3)
+    claude_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if claude_id and not any(claude_id in r[3] for r in rows):
+        no_record("no turn of the running session (CLAUDE_CODE_SESSION_ID) — started elsewhere, or the transcripts moved or changed format")
+    if not rows: no_record(f"no Claude Code, Gemini CLI or Codex transcript for {' or '.join(PROJECTS)}")
     for t, who, body, sess in rows: sys.stdout.write(f"\n===== {who} {t} {sess}\n{body}\n")
     sys.exit(0)
 
